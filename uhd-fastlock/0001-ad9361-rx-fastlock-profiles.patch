@@ -1,0 +1,603 @@
+SPDX-License-Identifier: GPL-3.0-or-later
+
+RX fast-lock profiles for the AD9361 of the USRP B210 (UHD host code only).
+
+Applies to: UHD v4.11.0.0, commit 0d7ed3b1a4e301032b0c6b04799d7631c5098528.
+Apply from the top of the UHD source tree:  git apply <this file>
+
+The patch adds store, recall, exit, save and load of the AD9361's eight receive
+fast-lock profiles. It exposes them in the property tree, in the folder
+rx_frontends/<A or B>/fastlock. It does not change the FPGA image, the firmware
+or any transmit code.
+
+This is a modified version of UHD (December 2026). UHD is
+Copyright Ettus Research, a National Instruments Company, GPL-3.0-or-later.
+
+The store, load, recall, prepare and save steps follow the fast-lock routines
+of Analog Devices' no-OS AD9361 driver, which Analog Devices publishes under the
+BSD-3-Clause licence:
+Copyright (c) 2014-2026 Analog Devices, Inc.
+The full text of both licences is in the LICENSES folder of the repository that
+carries this patch.
+
+diff --git a/host/lib/include/uhdlib/usrp/common/ad9361_ctrl.hpp b/host/lib/include/uhdlib/usrp/common/ad9361_ctrl.hpp
+index 6fa9d0e74a9848254520c72f7d3fb6c7272cdd47..62e5c7b2f07ce7e1e18bea5f692c9cd1cc88d701 100644
+--- a/host/lib/include/uhdlib/usrp/common/ad9361_ctrl.hpp
++++ b/host/lib/include/uhdlib/usrp/common/ad9361_ctrl.hpp
+@@ -3,7 +3,7 @@
+ // Copyright 2018 Ettus Research, a National Instruments Company
+ //
+ // SPDX-License-Identifier: GPL-3.0-or-later
+-//
++// Modified December 2026: RX fast-lock profiles added (search for "fast-lock").
+ 
+ #pragma once
+ 
+@@ -136,6 +136,45 @@ public:
+     //! get the current frequency for the given frontend
+     virtual double get_freq(const std::string& which) = 0;
+ 
++    /* RX fast-lock profiles (fast-lock patch, see ad9361_device_t::fastlock_*_rx).
++     * Defaults throw, so other AD936x devices are unaffected. */
++    //! store the current RX LO as profile n (0..7); returns that LO
++    virtual double rx_fastlock_store(const size_t /*profile*/)
++    {
++        throw uhd::not_implemented_error("rx_fastlock_store");
++    }
++    //! hop the RX LO to profile n; returns its LO
++    virtual double rx_fastlock_recall(const size_t /*profile*/)
++    {
++        throw uhd::not_implemented_error("rx_fastlock_recall");
++    }
++    //! leave fast-lock mode
++    virtual void rx_fastlock_exit()
++    {
++        throw uhd::not_implemented_error("rx_fastlock_exit");
++    }
++    //! read the 16 words of profile n
++    virtual std::vector<uint8_t> rx_fastlock_save(const size_t /*profile*/)
++    {
++        throw uhd::not_implemented_error("rx_fastlock_save");
++    }
++    //! write 16 saved words into profile n, stored at LO freq
++    virtual void rx_fastlock_load(
++        const size_t /*profile*/, const std::vector<uint8_t>& /*words*/, const double /*freq*/)
++    {
++        throw uhd::not_implemented_error("rx_fastlock_load");
++    }
++    //! LO of profile n (0 if empty)
++    virtual double rx_fastlock_get_freq(const size_t /*profile*/)
++    {
++        throw uhd::not_implemented_error("rx_fastlock_get_freq");
++    }
++    //! profile in use, -1 if not in fast-lock mode
++    virtual int rx_fastlock_current()
++    {
++        throw uhd::not_implemented_error("rx_fastlock_current");
++    }
++
+     //! turn on/off Catalina's data port loopback
+     virtual void data_port_loopback(const bool on) = 0;
+ 
+diff --git a/host/lib/usrp/common/ad9361_ctrl.cpp b/host/lib/usrp/common/ad9361_ctrl.cpp
+index 55abd025c4f1e3a8f9de7e9d3f3a7fe59600eaa0..bd472c2f64240e6b320aa8f47f9ffffd42f96524 100644
+--- a/host/lib/usrp/common/ad9361_ctrl.cpp
++++ b/host/lib/usrp/common/ad9361_ctrl.cpp
+@@ -3,7 +3,7 @@
+ // Copyright 2018-2020 Ettus Research, a National Instruments Company
+ //
+ // SPDX-License-Identifier: GPL-3.0-or-later
+-//
++// Modified December 2026: RX fast-lock profiles added (search for "fast-lock").
+ 
+ #include <uhd/types/ranges.hpp>
+ #include <uhd/types/serial.hpp>
+@@ -187,6 +187,50 @@ public:
+         return _device.get_freq(direction);
+     }
+ 
++    // RX fast-lock profiles (fast-lock patch)
++    double rx_fastlock_store(const size_t profile) override
++    {
++        std::lock_guard<std::mutex> lock(_mutex);
++        return _device.fastlock_store_rx(profile);
++    }
++
++    double rx_fastlock_recall(const size_t profile) override
++    {
++        std::lock_guard<std::mutex> lock(_mutex);
++        return _device.fastlock_recall_rx(profile);
++    }
++
++    void rx_fastlock_exit() override
++    {
++        std::lock_guard<std::mutex> lock(_mutex);
++        _device.fastlock_exit_rx();
++    }
++
++    std::vector<uint8_t> rx_fastlock_save(const size_t profile) override
++    {
++        std::lock_guard<std::mutex> lock(_mutex);
++        return _device.fastlock_save_rx(profile);
++    }
++
++    void rx_fastlock_load(
++        const size_t profile, const std::vector<uint8_t>& words, const double freq) override
++    {
++        std::lock_guard<std::mutex> lock(_mutex);
++        _device.fastlock_load_rx(profile, words, freq);
++    }
++
++    double rx_fastlock_get_freq(const size_t profile) override
++    {
++        std::lock_guard<std::mutex> lock(_mutex);
++        return _device.fastlock_get_freq_rx(profile);
++    }
++
++    int rx_fastlock_current() override
++    {
++        std::lock_guard<std::mutex> lock(_mutex);
++        return _device.fastlock_current_rx();
++    }
++
+     //! turn on/off data port loopback
+     void data_port_loopback(const bool on) override
+     {
+diff --git a/host/lib/usrp/common/ad9361_driver/ad9361_device.cpp b/host/lib/usrp/common/ad9361_driver/ad9361_device.cpp
+index 030d754482d50c3be817448b4c924de4ccf507fd..8d91b019948f19d5c873eb71ec526c9fa3a242cf 100644
+--- a/host/lib/usrp/common/ad9361_driver/ad9361_device.cpp
++++ b/host/lib/usrp/common/ad9361_driver/ad9361_device.cpp
+@@ -3,7 +3,7 @@
+ // Copyright 2018 Ettus Research, a National Instruments Company
+ //
+ // SPDX-License-Identifier: GPL-3.0-or-later
+-//
++// Modified December 2026: RX fast-lock profiles added (search for "fast-lock").
+ 
+ #define _USE_MATH_DEFINES
+ #include "ad9361_device.h"
+@@ -1873,6 +1873,10 @@ double ad9361_device_t::set_clock_rate(const double req_rate)
+         return _baseband_bw;
+     }
+ 
++    /* Fast-lock patch: the clock-rate change reprograms the synthesizers, so leave
++     * RX fast-lock mode first. */
++    fastlock_exit_rx();
++
+     /* We must be in the SLEEP / WAIT state to do this. If we aren't already
+      * there, transition the ENSM to State 0. */
+     uint8_t current_state = _io_iface->peek8(0x017) & 0x0F;
+@@ -2125,6 +2129,8 @@ double ad9361_device_t::tune(direction_t direction, const double value)
+         if (freq_is_nearly_equal(value, _req_rx_freq)) {
+             return _rx_freq;
+         }
++        /* Fast-lock patch: a normal tune first leaves RX fast-lock mode. */
++        fastlock_exit_rx();
+         last_cal_freq = _last_rx_cal_freq;
+     } else if (direction == TX) {
+         if (freq_is_nearly_equal(value, _req_tx_freq)) {
+@@ -3008,4 +3014,278 @@ void ad9361_device_t::_set_filter_lp_tia_sec(
+     }
+ }
+ 
++/***********************************************************************
++ * RX fast-lock profiles (fast-lock patch, host code only)
++ *
++ * Follows the steps of ADI's no-OS driver functions ad9361_fastlock_store / _load /
++ * _prepare / _recall / _save (drivers/rf-transceiver/ad9361/ad9361.c) and UG-570
++ * Rev. A pp. 22-24. Register names follow ADI's no-OS ad9361.h. Only the RX
++ * synthesizer is touched; nothing here enables or programs a transmit path.
++ *
++ * ADI's no-OS driver:
++ *   Copyright (c) 2014-2026 Analog Devices, Inc.
++ *   SPDX-License-Identifier: BSD-3-Clause
++ **********************************************************************/
++namespace fastlock_regs {
++constexpr uint32_t RFPLL_DIVIDERS             = 0x005;
++constexpr uint32_t ENSM_CONFIG_2              = 0x015;
++constexpr uint32_t RX_PFD_CONFIG              = 0x230;
++constexpr uint32_t RX_INTEGER_BYTE_0          = 0x231;
++constexpr uint32_t RX_INTEGER_BYTE_1          = 0x232;
++constexpr uint32_t RX_FRACT_BYTE_0            = 0x233;
++constexpr uint32_t RX_FRACT_BYTE_1            = 0x234;
++constexpr uint32_t RX_FRACT_BYTE_2            = 0x235;
++constexpr uint32_t RX_FORCE_ALC               = 0x236;
++constexpr uint32_t RX_FORCE_VCO_TUNE_0        = 0x237;
++constexpr uint32_t RX_FORCE_VCO_TUNE_1        = 0x238;
++constexpr uint32_t RX_ALC_VARACTOR            = 0x239;
++constexpr uint32_t RX_CP_CURRENT              = 0x23B;
++constexpr uint32_t RX_LOOP_FILTER_1           = 0x23E;
++constexpr uint32_t RX_LOOP_FILTER_2           = 0x23F;
++constexpr uint32_t RX_LOOP_FILTER_3           = 0x240;
++constexpr uint32_t RX_VCO_BIAS_1              = 0x242;
++constexpr uint32_t RX_VCO_VARACTOR_CTRL_0     = 0x250;
++constexpr uint32_t RX_VCO_VARACTOR_CTRL_1     = 0x251;
++constexpr uint32_t RX_FAST_LOCK_SETUP         = 0x25A;
++constexpr uint32_t RX_FAST_LOCK_SETUP_INIT_DELAY = 0x25B;
++constexpr uint32_t RX_FAST_LOCK_PROGRAM_ADDR  = 0x25C;
++constexpr uint32_t RX_FAST_LOCK_PROGRAM_DATA  = 0x25D;
++constexpr uint32_t RX_FAST_LOCK_PROGRAM_READ  = 0x25E;
++constexpr uint32_t RX_FAST_LOCK_PROGRAM_CTRL  = 0x25F;
++constexpr uint8_t RX_SYNTH_READY_MASK         = 1 << 1; // ENSM_CONFIG_2
++constexpr uint8_t BYPASS_LD_SYNTH             = 1 << 0; // RX_PFD_CONFIG
++constexpr uint8_t FAST_LOCK_MODE_ENABLE       = 1 << 0; // RX_FAST_LOCK_SETUP
++constexpr uint8_t PROGRAM_WRITE               = 1 << 1; // RX_FAST_LOCK_PROGRAM_CTRL
++constexpr uint8_t PROGRAM_CLOCK_ENABLE        = 1 << 0; // RX_FAST_LOCK_PROGRAM_CTRL
++constexpr uint8_t FORCE_ALC_ENABLE            = 1 << 7; // RX_FORCE_ALC
++constexpr uint8_t FORCE_VCO_TUNE_ENABLE       = 1 << 1; // RX_FORCE_VCO_TUNE_1
++inline uint8_t profile_select(size_t p)
++{
++    return static_cast<uint8_t>((p & 0x7) << 5);
++}
++inline uint8_t program_addr(size_t p, size_t word)
++{
++    return static_cast<uint8_t>(((p & 0x7) << 4) | (word & 0xF));
++}
++} // namespace fastlock_regs
++
++uint8_t ad9361_device_t::_fastlock_readf(uint16_t reg, uint8_t mask)
++{
++    uint8_t v = _io_iface->peek8(reg) & mask;
++    while (mask && !(mask & 0x01)) {
++        mask >>= 1;
++        v >>= 1;
++    }
++    return v;
++}
++
++void ad9361_device_t::_fastlock_writeval(
++    size_t profile, size_t word, uint8_t val, bool last)
++{
++    using namespace fastlock_regs;
++    _io_iface->poke8(RX_FAST_LOCK_PROGRAM_ADDR, program_addr(profile, word));
++    _io_iface->poke8(RX_FAST_LOCK_PROGRAM_DATA, val);
++    _io_iface->poke8(RX_FAST_LOCK_PROGRAM_CTRL, PROGRAM_WRITE | PROGRAM_CLOCK_ENABLE);
++    if (last) {
++        _io_iface->poke8(RX_FAST_LOCK_PROGRAM_CTRL, 0); // stop the program clock
++    }
++}
++
++void ad9361_device_t::_fastlock_load_words(size_t profile, const uint8_t* values)
++{
++    for (size_t w = 0; w < FASTLOCK_NUM_WORDS; w++) {
++        _fastlock_writeval(profile, w, values[w], w + 1 == FASTLOCK_NUM_WORDS);
++    }
++    _rx_fastlock[profile].valid       = true;
++    _rx_fastlock[profile].alc_orig    = values[15];
++    _rx_fastlock[profile].alc_written = values[15];
++}
++
++int ad9361_device_t::_fastlock_band_id(double freq)
++{
++    const int port = (freq < _client_params->get_band_edge(AD9361_RX_BAND0)) ? 0
++                     : (freq < _client_params->get_band_edge(AD9361_RX_BAND1)) ? 1
++                                                                                : 2;
++    const int gain_table = (freq < 1300e6) ? 0 : (freq < 4e9) ? 1 : 2;
++    return 3 * port + gain_table;
++}
++
++double ad9361_device_t::fastlock_store_rx(size_t profile)
++{
++    using namespace fastlock_regs;
++    std::lock_guard<std::recursive_mutex> lock(_mutex);
++    if (profile >= FASTLOCK_NUM_PROFILES) {
++        throw uhd::value_error("[ad9361_device_t] fast-lock profile must be 0..7");
++    }
++    if (_rx_fastlock_current >= 0) {
++        throw uhd::runtime_error("[ad9361_device_t] fast-lock store needs the synthesizer "
++                                 "in normal mode: tune() to the frequency first");
++    }
++    uint8_t val[FASTLOCK_NUM_WORDS];
++    uint8_t x, y;
++    val[0] = _io_iface->peek8(RX_INTEGER_BYTE_0);
++    val[1] = _io_iface->peek8(RX_INTEGER_BYTE_1);
++    val[2] = _io_iface->peek8(RX_FRACT_BYTE_0);
++    val[3] = _io_iface->peek8(RX_FRACT_BYTE_1);
++    val[4] = _io_iface->peek8(RX_FRACT_BYTE_2);
++    x      = _fastlock_readf(RX_VCO_BIAS_1, 0x07); // VCO bias ref
++    y      = _fastlock_readf(RX_ALC_VARACTOR, 0x0F); // VCO varactor
++    val[5] = static_cast<uint8_t>((x << 4) | y);
++    x      = _fastlock_readf(RX_VCO_BIAS_1, 0x18); // VCO bias tcf
++    y      = _fastlock_readf(RX_CP_CURRENT, 0x3F); // charge pump current
++    val[6] = static_cast<uint8_t>((x << 6) | y); // init value (wide-BW option N = 1)
++    val[7] = y; // steady-state value
++    x      = _fastlock_readf(RX_LOOP_FILTER_3, 0x0F); // R3
++    val[8] = static_cast<uint8_t>((x << 4) | x);
++    x      = _fastlock_readf(RX_LOOP_FILTER_2, 0x0F); // C3
++    val[9] = static_cast<uint8_t>((x << 4) | x);
++    x       = _fastlock_readf(RX_LOOP_FILTER_1, 0x0F); // C1
++    y       = _fastlock_readf(RX_LOOP_FILTER_1, 0xF0); // C2
++    val[10] = static_cast<uint8_t>((x << 4) | y);
++    x       = _fastlock_readf(RX_LOOP_FILTER_2, 0xF0); // R1
++    val[11] = static_cast<uint8_t>((x << 4) | x);
++    x       = _fastlock_readf(RX_VCO_VARACTOR_CTRL_0, 0x70); // varactor reference tcf
++    y       = _fastlock_readf(RFPLL_DIVIDERS, 0x0F); // RX VCO divider
++    val[12] = static_cast<uint8_t>((x << 4) | y);
++    x       = _fastlock_readf(RX_FORCE_VCO_TUNE_1, 0x78); // VCO cal offset
++    y       = _fastlock_readf(RX_VCO_VARACTOR_CTRL_1, 0x0F); // varactor reference
++    val[13] = static_cast<uint8_t>((x << 4) | y);
++    val[14] = _io_iface->peek8(RX_FORCE_VCO_TUNE_0); // VCO tune word
++    x       = _fastlock_readf(RX_FORCE_ALC, 0x7F); // ALC word
++    y       = _fastlock_readf(RX_FORCE_VCO_TUNE_1, 0x01); // force VCO tune
++    val[15] = static_cast<uint8_t>((x << 1) | y);
++
++    _fastlock_load_words(profile, val);
++    _rx_fastlock[profile].freq     = _rx_freq;
++    _rx_fastlock[profile].req_freq = _req_rx_freq;
++    _rx_fastlock[profile].band     = _fastlock_band_id(_rx_freq);
++    return _rx_freq;
++}
++
++double ad9361_device_t::fastlock_recall_rx(size_t profile)
++{
++    using namespace fastlock_regs;
++    std::lock_guard<std::recursive_mutex> lock(_mutex);
++    if (profile >= FASTLOCK_NUM_PROFILES || !_rx_fastlock[profile].valid) {
++        throw uhd::value_error("[ad9361_device_t] fast-lock profile not stored");
++    }
++    if (_rx_fastlock_current == static_cast<int>(profile)) {
++        return _rx_freq; // already there
++    }
++    fastlock_entry_t& e = _rx_fastlock[profile];
++    if (e.band != _fastlock_band_id(_rx_freq)) {
++        throw uhd::value_error("[ad9361_device_t] fast-lock profile lies in another RX port "
++                               "or gain-table band than the current LO");
++    }
++
++    /* ADI workaround: lock problem when the new profile has the same ALC word. */
++    const bool entering = (_rx_fastlock_current < 0);
++    const uint8_t curr =
++        entering ? static_cast<uint8_t>(_fastlock_readf(RX_FORCE_ALC, 0x7F) << 1)
++                 : _rx_fastlock[_rx_fastlock_current].alc_written;
++    if ((curr >> 1) == (e.alc_written >> 1)) {
++        if ((e.alc_orig >> 1) == (e.alc_written >> 1)) {
++            // ADI adds 2 (one ALC step); step down instead at the top of the 7-bit range
++            e.alc_written = ((e.alc_written >> 1) >= 0x7F) ? e.alc_written - 2
++                                                             : e.alc_written + 2;
++        } else {
++            e.alc_written = e.alc_orig;
++        }
++        _fastlock_writeval(profile, 0xF, e.alc_written, true);
++    }
++
++    /* First recall: prepare fast-lock mode (ADI's ad9361_fastlock_prepare). */
++    if (entering) {
++        _fastlock_main_rx_freq = _rx_freq;
++        _io_iface->poke8(RX_FAST_LOCK_SETUP_INIT_DELAY, 0);
++        _io_iface->poke8(
++            RX_FAST_LOCK_SETUP, profile_select(profile) | FAST_LOCK_MODE_ENABLE);
++        _io_iface->poke8(RX_FAST_LOCK_PROGRAM_CTRL, 0);
++        const uint8_t ensm2 = _io_iface->peek8(ENSM_CONFIG_2);
++        _io_iface->poke8(ENSM_CONFIG_2, ensm2 | RX_SYNTH_READY_MASK);
++        const uint8_t pfd = _io_iface->peek8(RX_PFD_CONFIG);
++        _io_iface->poke8(RX_PFD_CONFIG, pfd | BYPASS_LD_SYNTH); // VCO cal off
++    }
++
++    /* The hop itself: one SPI write. */
++    _io_iface->poke8(RX_FAST_LOCK_SETUP, profile_select(profile) | FAST_LOCK_MODE_ENABLE);
++
++    _rx_fastlock_current = static_cast<int>(profile);
++    _rx_freq             = e.freq;
++    _req_rx_freq         = e.req_freq;
++    return _rx_freq;
++}
++
++void ad9361_device_t::fastlock_exit_rx()
++{
++    using namespace fastlock_regs;
++    std::lock_guard<std::recursive_mutex> lock(_mutex);
++    if (_rx_fastlock_current < 0) {
++        return;
++    }
++    _io_iface->poke8(RX_FAST_LOCK_SETUP, 0);
++    /* ADI workaround: exiting fast-lock mode. */
++    const uint8_t alc = _io_iface->peek8(RX_FORCE_ALC);
++    const uint8_t vt1 = _io_iface->peek8(RX_FORCE_VCO_TUNE_1);
++    _io_iface->poke8(RX_FORCE_ALC, alc | FORCE_ALC_ENABLE);
++    _io_iface->poke8(RX_FORCE_VCO_TUNE_1, vt1 | FORCE_VCO_TUNE_ENABLE);
++    _io_iface->poke8(RX_FORCE_ALC, alc & static_cast<uint8_t>(~FORCE_ALC_ENABLE));
++    _io_iface->poke8(
++        RX_FORCE_VCO_TUNE_1, vt1 & static_cast<uint8_t>(~FORCE_VCO_TUNE_ENABLE));
++    const uint8_t pfd = _io_iface->peek8(RX_PFD_CONFIG);
++    _io_iface->poke8(RX_PFD_CONFIG, pfd & static_cast<uint8_t>(~BYPASS_LD_SYNTH));
++    const uint8_t ensm2 = _io_iface->peek8(ENSM_CONFIG_2);
++    _io_iface->poke8(ENSM_CONFIG_2, ensm2 & static_cast<uint8_t>(~RX_SYNTH_READY_MASK));
++    _rx_fastlock_current = -1;
++    /* The synthesizer falls back to its normal-mode registers; force the next tune()
++     * to reprogram them rather than trust the cached request. */
++    _rx_freq     = _fastlock_main_rx_freq;
++    _req_rx_freq = 0.0;
++}
++
++std::vector<uint8_t> ad9361_device_t::fastlock_save_rx(size_t profile)
++{
++    using namespace fastlock_regs;
++    std::lock_guard<std::recursive_mutex> lock(_mutex);
++    if (profile >= FASTLOCK_NUM_PROFILES) {
++        throw uhd::value_error("[ad9361_device_t] fast-lock profile must be 0..7");
++    }
++    std::vector<uint8_t> words(FASTLOCK_NUM_WORDS);
++    for (size_t w = 0; w < FASTLOCK_NUM_WORDS; w++) {
++        _io_iface->poke8(RX_FAST_LOCK_PROGRAM_ADDR, program_addr(profile, w));
++        words[w] = _io_iface->peek8(RX_FAST_LOCK_PROGRAM_READ);
++    }
++    return words;
++}
++
++void ad9361_device_t::fastlock_load_rx(
++    size_t profile, const std::vector<uint8_t>& words, double freq)
++{
++    std::lock_guard<std::recursive_mutex> lock(_mutex);
++    if (profile >= FASTLOCK_NUM_PROFILES || words.size() != FASTLOCK_NUM_WORDS) {
++        throw uhd::value_error("[ad9361_device_t] fast-lock load needs profile 0..7 and 16 words");
++    }
++    if (_rx_fastlock_current == static_cast<int>(profile)) {
++        throw uhd::runtime_error("[ad9361_device_t] cannot rewrite the active fast-lock profile");
++    }
++    _fastlock_load_words(profile, words.data());
++    _rx_fastlock[profile].freq     = freq;
++    _rx_fastlock[profile].req_freq = freq;
++    _rx_fastlock[profile].band     = _fastlock_band_id(freq);
++}
++
++double ad9361_device_t::fastlock_get_freq_rx(size_t profile)
++{
++    std::lock_guard<std::recursive_mutex> lock(_mutex);
++    return (profile < FASTLOCK_NUM_PROFILES && _rx_fastlock[profile].valid)
++               ? _rx_fastlock[profile].freq
++               : 0.0;
++}
++
++int ad9361_device_t::fastlock_current_rx()
++{
++    std::lock_guard<std::recursive_mutex> lock(_mutex);
++    return _rx_fastlock_current;
++}
++
+ }} // namespace uhd::usrp
+diff --git a/host/lib/usrp/common/ad9361_driver/ad9361_device.h b/host/lib/usrp/common/ad9361_driver/ad9361_device.h
+index 1ace074f828b74c8526ce6570d171fc9caa00adf..5f18077fb95422dcf3ef5f17e48db43f1a298111 100644
+--- a/host/lib/usrp/common/ad9361_driver/ad9361_device.h
++++ b/host/lib/usrp/common/ad9361_driver/ad9361_device.h
+@@ -3,7 +3,7 @@
+ // Copyright 2018 Ettus Research, a National Instruments Company
+ //
+ // SPDX-License-Identifier: GPL-3.0-or-later
+-//
++// Modified December 2026: RX fast-lock profiles added (search for "fast-lock").
+ 
+ #ifndef INCLUDED_AD9361_DEVICE_H
+ #define INCLUDED_AD9361_DEVICE_H
+@@ -228,6 +228,30 @@ public:
+ 
+     std::vector<std::string> get_filter_names(direction_t direction);
+ 
++    /* RX fast-lock profiles (fast-lock patch; host code only, the FPGA image is unchanged).
++     * Steps of ADI's no-OS routines ad9361_fastlock_store/load/recall/save (UG-570 pp. 22-24).
++     * A profile holds synthesizer state only: no gain table, no RX port selection, no DC-offset
++     * or quadrature correction. Recall therefore refuses a profile stored in another RX port band
++     * (edges 2.2/4 GHz on the B210) or gain-table band (edges 1.3/4 GHz).
++     * Recall is untimed: it is an SPI write on the B210's non-timed control path. */
++    static constexpr size_t FASTLOCK_NUM_PROFILES = 8;
++    static constexpr size_t FASTLOCK_NUM_WORDS    = 16;
++    //! Store the current RX synthesizer state (after a normal tune) as profile n; returns its LO
++    double fastlock_store_rx(size_t profile);
++    //! Switch the RX synthesizer to profile n: one SPI write once in fast-lock mode (a few more on
++    //! the first recall and for ADI's same-ALC-word workaround). No sleep, no lock read, no cal.
++    double fastlock_recall_rx(size_t profile);
++    //! Leave fast-lock mode; the next tune() reprograms and calibrates as stock UHD does
++    void fastlock_exit_rx();
++    //! Read back the 16 words of profile n from the chip (to rewrite them later)
++    std::vector<uint8_t> fastlock_save_rx(size_t profile);
++    //! Write 16 saved words into profile n (49 SPI writes); freq = LO the words were stored at
++    void fastlock_load_rx(size_t profile, const std::vector<uint8_t>& words, double freq);
++    //! LO held by profile n (0 if empty)
++    double fastlock_get_freq_rx(size_t profile);
++    //! Profile in use, or -1 when not in fast-lock mode
++    int fastlock_current_rx();
++
+     // Constants
+     static const double AD9361_MAX_GAIN;
+     static const double AD9361_MAX_CLOCK_RATE;
+@@ -347,6 +371,24 @@ private: // Members
+             >;
+     std::map<std::string, filter_tuple> _rx_filters;
+     std::map<std::string, filter_tuple> _tx_filters;
++
++    // RX fast-lock state (fast-lock patch)
++    struct fastlock_entry_t
++    {
++        bool valid          = false;
++        uint8_t alc_orig    = 0; // ALC word as stored (word 15)
++        uint8_t alc_written = 0; // ALC word currently in the profile (same-ALC workaround)
++        double freq         = 0.0; // actual LO of the profile
++        double req_freq     = 0.0; // requested LO when it was stored
++        int band            = -1; // RX port band x gain-table band, see _fastlock_band_id()
++    };
++    fastlock_entry_t _rx_fastlock[FASTLOCK_NUM_PROFILES];
++    int _rx_fastlock_current     = -1; // -1: not in fast-lock mode
++    double _fastlock_main_rx_freq = 0.0; // LO of the normal-mode registers (last tune)
++    uint8_t _fastlock_readf(uint16_t reg, uint8_t mask);
++    void _fastlock_writeval(size_t profile, size_t word, uint8_t val, bool last);
++    void _fastlock_load_words(size_t profile, const uint8_t* values);
++    int _fastlock_band_id(double freq);
+ };
+ 
+ }} // namespace uhd::usrp
+diff --git a/host/lib/usrp/common/ad936x_manager.cpp b/host/lib/usrp/common/ad936x_manager.cpp
+index cc03a49c44b567856dd7a4302ccab4aa554385c6..2af9ba0028259e4bbfb2875ce9ade1a07dac132d 100644
+--- a/host/lib/usrp/common/ad936x_manager.cpp
++++ b/host/lib/usrp/common/ad936x_manager.cpp
+@@ -3,7 +3,7 @@
+ // Copyright 2018 Ettus Research, a National Instruments Company
+ //
+ // SPDX-License-Identifier: GPL-3.0-or-later
+-//
++// Modified December 2026: RX fast-lock profiles added (search for "fast-lock").
+ 
+ #include <uhd/utils/log.hpp>
+ #include <uhdlib/usrp/common/ad936x_manager.hpp>
+@@ -288,6 +288,63 @@ public:
+                 .set(mode_strings.front());
+             subtree->create<std::list<std::string>>("gain/agc/mode/options")
+                 .set(mode_strings);
++
++            // RX fast-lock profiles (fast-lock patch). The RX synthesizer is shared by both
++            // RX frontends, so these act on it from either one.
++            //   fastlock/store   (int, set)  store the current LO as profile n (0..7)
++            //   fastlock/recall  (int, set)  hop to profile n
++            //   fastlock/exit    (bool, set) leave fast-lock mode (a normal tune also does)
++            //   fastlock/current (int, get)  profile in use, -1 if none
++            //   fastlock/freqs   (vector<double>, get) LO of each profile, 0 if empty
++            //   fastlock/words   get: for each stored profile [n, LO, w0..w15];
++            //                    set: one profile [n, LO, w0..w15] to write back
++            subtree->create<int>("fastlock/store")
++                .add_coerced_subscriber([this](const int profile) {
++                    this->_codec_ctrl->rx_fastlock_store(static_cast<size_t>(profile));
++                });
++            subtree->create<int>("fastlock/recall")
++                .add_coerced_subscriber([this](const int profile) {
++                    this->_codec_ctrl->rx_fastlock_recall(static_cast<size_t>(profile));
++                });
++            subtree->create<bool>("fastlock/exit").add_coerced_subscriber(
++                [this](const bool) { this->_codec_ctrl->rx_fastlock_exit(); });
++            subtree->create<int>("fastlock/current").set_publisher([this]() {
++                return this->_codec_ctrl->rx_fastlock_current();
++            });
++            subtree->create<std::vector<double>>("fastlock/freqs").set_publisher([this]() {
++                std::vector<double> freqs;
++                for (size_t p = 0; p < ad9361_device_t::FASTLOCK_NUM_PROFILES; p++) {
++                    freqs.push_back(this->_codec_ctrl->rx_fastlock_get_freq(p));
++                }
++                return freqs;
++            });
++            subtree->create<std::vector<double>>("fastlock/words")
++                .set_publisher([this]() {
++                    std::vector<double> out;
++                    for (size_t p = 0; p < ad9361_device_t::FASTLOCK_NUM_PROFILES; p++) {
++                        const double lo = this->_codec_ctrl->rx_fastlock_get_freq(p);
++                        if (lo == 0.0) {
++                            continue;
++                        }
++                        out.push_back(static_cast<double>(p));
++                        out.push_back(lo);
++                        for (const uint8_t w : this->_codec_ctrl->rx_fastlock_save(p)) {
++                            out.push_back(static_cast<double>(w));
++                        }
++                    }
++                    return out;
++                })
++                .add_coerced_subscriber([this](const std::vector<double>& v) {
++                    if (v.size() != 2 + ad9361_device_t::FASTLOCK_NUM_WORDS) {
++                        throw uhd::value_error("fastlock/words: expected [n, LO, 16 words]");
++                    }
++                    std::vector<uint8_t> words;
++                    for (size_t i = 2; i < v.size(); i++) {
++                        words.push_back(static_cast<uint8_t>(v[i]));
++                    }
++                    this->_codec_ctrl->rx_fastlock_load(
++                        static_cast<size_t>(v[0]), words, v[1]);
++                });
+         }
+ 
+         // Frontend filters

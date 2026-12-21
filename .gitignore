@@ -1,0 +1,7 @@
+# UHD source, build and examples build
+uhd-build/
+build/
+# hop server binary
+lmx2820-hop-server/lmxhop
+__pycache__/
+*.o
