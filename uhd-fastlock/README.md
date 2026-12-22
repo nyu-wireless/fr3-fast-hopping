@@ -62,7 +62,7 @@ for (int n = 0; n < 8; n++) {
 }
 
 tree->access<int>(fl + "recall").set(3);              // the hop; returns in about 0.01 ms
-// Drop the samples of the next 0.105 ms or more. See "How long to wait after a hop" in the main README.
+// Drop the samples of the next 0.105 ms or more. See "Measure the settling time" below.
 ```
 
 [`../examples/hop_b210.cpp`](../examples/hop_b210.cpp) is a complete program.
@@ -79,6 +79,30 @@ tree.access_int(fl + "recall").set(n)
 
 We checked these Python calls against a simulated chip only, not on a radio.
 
+## Measure the settling time
+
+This section covers both the small hop (recall) and the front end's big hop (`P`, then `R`). Neither is timed to the samples.
+The recall is a plain register write over USB, and `set_command_time` does not apply to it. The trigger is a UDP packet. So the
+radio cannot tell you which sample is the first good one. You have to know the settling time in advance and drop every sample
+before it.
+
+| Counted from the command | Small hop (recall) | Big hop (`P`, then `R`) |
+|---|---|---|
+| Worst case we measured | 0.105 ms | 0.645 ms |
+| Default in the examples | 0.15 ms | 0.7 ms |
+
+These numbers hold for our B210, our front end, our host and our network. They are not a guarantee. To measure your own unit:
+
+1. Feed a steady carrier of known frequency into the window that you hop to. Use a cable and an attenuator.
+2. Record samples without a break while you hop into that window and out of it many times.
+3. Read the B210's clock just before and just after each command. This places the command among the samples.
+4. Cut the recording into short frames. We used 10 µs.
+5. The window is usable once the carrier stays close to its final level and frequency. We used 3 dB and 20 kHz.
+6. Take the worst case over all hops and add a margin. We added 15 µs.
+
+The examples do it the simple way. They read the B210's clock after the command has returned, add the settling time, and
+drop every sample with an earlier time stamp.
+
 ## Good to know
 
 - **The recall is not timed.** It is a register write on a control path that ignores `set_command_time`.
@@ -94,6 +118,8 @@ We checked these Python calls against a simulated chip only, not on a radio.
 - The first recall after a normal tune takes a few more register writes than the next ones. Sometimes a recall also rewrites
   one profile word first. This is Analog Devices' workaround for two profiles with the same amplitude word.
 - After a recall, the DC level on our unit was similar to the one after a normal tune. We could not measure the image rejection.
+- We stored the profiles at start-up and ran for at most 30 minutes. We did not test how long a profile stays good while the
+  chip's temperature changes.
 
 ## Undo
 

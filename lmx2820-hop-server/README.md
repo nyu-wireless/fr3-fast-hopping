@@ -7,7 +7,17 @@ UDP command per hop. It is faster than the stock software for three reasons:
 - **Pre-staging.** The new values are double-buffered. You can write them while you still use the current LO.
 - **One write.** The hop itself is a single register write.
 
-Read the [safety notes](../README.md#safety) before you start. The LO also moves the leakage of the transmit chain.
+## Safety
+
+- **Stay inside your own licence.** An LO leaks out of the front end's ports, so a hop also moves a weak emission. The
+  server does not know your licence. It accepts every frequency that the synthesiser can reach.
+- The front end's transmit chain shares both LOs. An LO change therefore moves the transmit LO leakage too, even if you never
+  transmit. Put 50 ohm loads on the transmit ports that you do not use.
+- The set-up command `J` puts the high LO on 5.65 GHz for about 0.15 s and then on 10.3 GHz. It also calibrates the VCO over
+  its whole range. We did not measure what leaks out meanwhile. If your licence does not cover this, disconnect the antenna
+  or load the ports during `J`.
+- Stop the stock control daemon before you start the server, and never run both. They drive the same chips.
+- The server has no password. Anyone who can reach its UDP port can move your LO. Use a private link.
 
 ## Build and start
 
@@ -83,8 +93,8 @@ These are our measurements on the high LO, from the command on the host to a usa
 | `B` | 6.075 ms | 6.375 ms |
 
 Most of a pre-staged hop, about 0.44 ms, is the synthesiser settling through the board's loop filter. The hop is not timed to
-your receiver's samples. Measure the settling time on your own unit, as the [main README](../README.md#how-long-to-wait-after-a-hop)
-describes.
+your receiver's samples. Measure the settling time on your own unit, as
+[`../uhd-fastlock/README.md`](../uhd-fastlock/README.md#measure-the-settling-time) describes.
 
 ## Limits
 
